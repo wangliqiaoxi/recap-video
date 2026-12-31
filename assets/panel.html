@@ -1,0 +1,95 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>回顾短片 · 选片室</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#101415;color:#f5f4ed;font:15px/1.5 system-ui,sans-serif}header{position:sticky;top:0;background:#101415f7;z-index:1;border-bottom:1px solid #303836}header,main{padding:15px clamp(14px,4vw,64px)}.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}h1{font-size:22px;margin:0 auto 0 0}h1:before{content:"";border-left:5px solid #fac46d;margin-right:12px}nav{margin-top:13px}button,input,select{font:inherit;background:#222929;border:1px solid #394241;color:inherit;border-radius:10px;padding:8px 12px;max-width:100%}button,select{cursor:pointer}button:hover,button.on{color:#151618;background:#f6c67e}#status{color:#edc791}input{min-width:0;color-scheme:dark}main{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(200px,100%),1fr));gap:15px}article{border-radius:14px;background:#1b2122;border:1px solid #2f3636;overflow:hidden}article.kept{border-color:#fac46d}.pic{width:100%;height:207px;display:block;padding:0;border:0;background:#090b0b;position:relative;overflow:hidden}img{height:100%;width:100%;object-fit:contain;display:block}.pic span{position:absolute;bottom:7px;left:7px;color:white;background:#000a;font-size:12px;padding:3px 7px;border-radius:7px}.info{padding:10px}.info div{min-width:0;flex:1}.info button{font-size:21px;padding:3px 11px}small{display:block;color:#b7c1bf;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}dialog{width:min(780px,96vw);background:#181e1e;color:white;border:1px solid #394241;border-radius:18px;padding:18px}dialog::backdrop{background:#000c}#hero{height:34vh;margin:10px auto}#frames{display:flex;overflow-x:auto;gap:7px;margin-bottom:14px}#frames button{padding:4px;font-size:13px;min-width:95px}#frames img{height:63px}.form label{display:grid;gap:4px;flex:1 1 180px;color:#cfdbdb}footer{margin-top:16px}footer button:last-child{margin-left:auto}#filename{overflow-wrap:anywhere;flex:1}#q{flex:1;max-width:350px;min-width:125px}
+</style>
+<header><div class="row"><h1>回顾短片 · 选片室</h1><span id="status" role="status"></span><button id="download">导出清单</button></div>
+<nav class="row"><button data-view="all" class="on">全部</button><button data-view="yes">入选</button><button data-view="no">备选</button><button data-view="manual">我加的</button><button data-view="dup">相似</button>
+<select id="month"><option value="">全部月份</option></select><select id="kind"><option value="">全部类型</option><option>视频</option><option>照片</option></select><input id="q" type="search" placeholder="编号、文件名、地点、备注"></nav></header>
+<main id="grid"></main>
+<dialog id="detail"><div class="row"><strong id="filename"></strong><button id="close">取消</button></div><img id="hero" alt="预览"><div id="frames"></div>
+<div class="form row"><label>日期<input type="date" id="date"></label><label id="startLabel">从第几秒开始<input id="start" type="number" min="0" step="0.01"></label>
+<label>地点与地标<input id="label" placeholder="美国 · San Diego · Scotty Cameron"></label><label>剪辑备注<input id="note" placeholder="例如，保留挥杆全过程"></label></div>
+<footer class="row"><button id="apply">保存修改</button><button id="choose"></button></footer></dialog>
+<script>
+const $=s=>document.getElementById(s),make=(tag,text,cl)=>{let e=document.createElement(tag);e.textContent=text||'';e.className=cl||'';return e}
+let doc,view='all',current,queue=Promise.resolve(),revision=0
+const kind=r=>r.video?'视频':'照片',url=f=>'/thumbs/'+f.key+'.jpg'
+function item(r){return {...r,...doc.changes[r.id]}}
+function payload(){return JSON.stringify({project:doc.project,changes:doc.changes,selected:doc.items.map(item).filter(r=>r.keep).map(r=>r.id)},null,2)}
+function update(r,fields){
+ doc.changes[r.id]={...doc.changes[r.id],...fields}
+ const body=payload(),id=++revision
+ $('status').textContent='正在保存…'
+ queue=queue.then(async()=>{try{
+  const res=await fetch('/save',{method:'POST',headers:{'Content-Type':'application/json'},body})
+  if(!res.ok)throw Error()
+  if(id===revision)$('status').textContent='已保存到项目'
+ }catch{if(id===revision)$('status').textContent='保存失败，请导出清单备份'}})
+ render()
+}
+function render(){
+ const rows=doc.items.map(item).sort((a,b)=>a.date.localeCompare(b.date)),grid=$('grid')
+ grid.replaceChildren()
+ const months=[...new Set(rows.map(r=>r.date.slice(0,7)))],m=$('month').value
+ $('month').replaceChildren(new Option('全部月份',''),...months.map(s=>new Option(s,s)))
+ if(months.includes(m))$('month').value=m
+ let count=0
+ for(const r of rows){
+  const manual=doc.changes[r.id]?.keep===true
+  if((view==='yes'&&!r.keep)||(view==='no'&&r.keep)||(view==='manual'&&!manual)||(view==='dup'&&!(r.duplicate||r.similar)))continue
+  if(!r.date.startsWith($('month').value)||($('kind').value&&kind(r)!==$('kind').value))continue
+  if(!('#'+r.id+' '+r.name+' '+r.label+' '+r.note).toLowerCase().includes($('q').value.trim().toLowerCase()))continue
+  count++
+  const card=make('article','',r.keep?'kept':''),pic=make('button','','pic')
+  pic.setAttribute('aria-label','预览 '+r.id)
+  if(r.frames.length){
+   const image=make('img');image.loading='lazy';image.src=url(r.frames[Math.floor(r.frames.length/2)]);pic.append(image)
+  }else pic.textContent='读取失败'
+  pic.append(make('span','#'+r.id+'　'+(r.video?r.duration.toFixed(1)+' 秒':'照片')))
+  pic.onclick=()=>openItem(r)
+  const box=make('div','','row info'),copy=make('div'),toggle=make('button',r.keep?'−':'+',r.keep?'on':'')
+  toggle.setAttribute('aria-label',(r.keep?'移出 ':'加入 ')+r.id)
+  toggle.disabled=(!r.online||!r.frames.length)&&!r.keep
+  toggle.onclick=()=>update(r,{keep:!r.keep})
+  const flags=[!r.online?'离线':'',r.origin==='mtime'&&!r.dated&&!doc.changes[r.id]?.date?'日期待核':'',r.duplicate?'重复 #'+r.duplicate:r.similar?'相似 #'+r.similar:'',manual?'手选':'',r.video&&r.start?r.start+'s 起':''].filter(Boolean)
+  copy.append(make('b',r.date),make('small',r.label||r.name),make('small',flags.join(' · ')||r.note||'　'))
+  box.append(copy,toggle);card.append(pic,box);grid.append(card)
+ }
+ if(!count)grid.append(make('p','当前筛选没有素材'))
+ const selected=rows.filter(r=>r.keep).length
+ document.querySelector('[data-view=all]').textContent='全部 '+rows.length
+ document.querySelector('[data-view=yes]').textContent='入选 '+selected
+ document.querySelector('[data-view=no]').textContent='备选 '+(rows.length-selected)
+}
+function openItem(r){
+ current=r
+ $('filename').textContent='#'+r.id+'　'+r.name
+ for(const key of ['date','start','label','note'])$(key).value=r[key]
+ $('startLabel').style.display=r.video?'grid':'none'
+ $('frames').replaceChildren()
+ $('hero').removeAttribute('src')
+ if(r.frames.length)$('hero').src=url(r.frames.reduce((x,y)=>Math.abs(x.time-r.start)<Math.abs(y.time-r.start)?x:y))
+ if(r.video)for(const f of r.frames){
+  const b=make('button'),im=make('img')
+  im.src=url(f);b.append(im,make('span',f.time.toFixed(2)+' 秒'))
+  b.onclick=()=>{$('hero').src=url(f);$('start').value=f.time.toFixed(2);for(const c of $('frames').children)c.classList.toggle('on',c===b)}
+  $('frames').append(b)
+ }
+ $('choose').textContent=r.keep?'− 移至备选':'+ 保存并入选'
+ $('choose').disabled=(!r.online||!r.frames.length)&&!r.keep
+ $('detail').showModal()
+}
+function commit(toggle){
+ const fields={date:$('date').value,label:$('label').value.trim(),note:$('note').value.trim(),start:Number($('start').value)}
+ if(!fields.date||fields.start<0||fields.start>=(current.duration||1)){alert('请检查日期和入点');return}
+ for(const key of Object.keys(fields))if(fields[key]===current[key])delete fields[key]
+ if(toggle)fields.keep=!current.keep
+ update(current,fields);$('detail').close()
+}
+$('apply').onclick=()=>commit(false);$('choose').onclick=()=>commit(true);$('close').onclick=()=>$('detail').close()
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{view=b.dataset.view;document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('on',x===b));render()}
+for(const key of ['q','kind','month'])$(key).oninput=render
+$('download').onclick=()=>{const a=make('a');a.href=URL.createObjectURL(new Blob([payload()],{type:'application/json'}));a.download='选片-'+doc.project.slice(0,8)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
+fetch('/state').then(r=>r.json()).then(d=>{doc=d;render()}).catch(()=>{$('status').textContent='请重新启动项目面板'})
+</script></html>
